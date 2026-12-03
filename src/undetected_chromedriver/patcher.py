@@ -133,7 +133,7 @@ class Patcher(object):
             if self.is_old_chromedriver:
                 self.platform_name = "mac64"
             else:
-                self.platform_name = "mac-x64"
+                self.platform_name = "mac-arm64" if platform.machine().lower() in ("arm64", "aarch64") else "mac-x64"
             self.exe_name %= ""
         if self.platform.startswith("freebsd"):
             self.platform_name = "freebsd"
@@ -439,6 +439,13 @@ class Patcher(object):
                     )
                 fh.seek(0)
                 fh.write(new_content)
+        # Modifying a Mach-O binary invalidates its signature. Apple Silicon
+        # requires a valid signature, so locally sign the patched driver.
+        if self.platform.endswith("darwin") and platform.machine().lower() in ("arm64", "aarch64"):
+            subprocess.run(
+                ["/usr/bin/codesign", "--force", "--sign", "-", self.executable_path],
+                check=True, capture_output=True, text=True,
+            )
         logger.debug(
             "patching took us {:.2f} seconds".format(time.perf_counter() - start)
         )
