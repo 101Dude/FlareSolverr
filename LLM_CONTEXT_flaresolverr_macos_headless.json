@@ -31,7 +31,8 @@
   },
   "code_changes": {
     "files_modified": [
-      "src/utils.py"
+      "src/utils.py",
+      "src/undetected_chromedriver/patcher.py"
     ],
     "key_changes": [
       {
@@ -63,6 +64,14 @@
         "description": "Fix invalid regex escape warning",
         "function": "extract_version_nt_folder",
         "change": "Use raw string r'\\d+\\.\\d+\\.\\d+\\.\\d+'"
+      },
+      {
+        "area": "Apple Silicon ChromeDriver",
+        "description": "Select mac-arm64 on Apple Silicon and ad-hoc sign ChromeDriver after patching its binary",
+        "functions": [
+          "Patcher._set_platform_name",
+          "Patcher.patch_exe"
+        ]
       }
     ],
     "non_changes": [
@@ -107,24 +116,30 @@
       "git push -u origin john/macos-headless-fixes"
     ],
     "update_strategy": [
+      "Commit pending macOS or Apple Silicon fixes before merging",
       "git fetch upstream",
-      "git rebase upstream/master",
-      "git push --force-with-lease"
+      "git merge upstream/master",
+      "Update the existing Python environment from requirements.txt",
+      "Restart org.flaresolverr and verify the service and browser requests",
+      "git push origin john/macos-headless-fixes"
     ]
   },
   "design_principles": [
     "Prefer platform-specific fast paths over environment variables",
     "Avoid deleting cross-platform code unless provably unreachable",
     "Optimize for launchd stability and zero GUI artifacts",
-    "Keep diffs small to reduce rebase friction"
+    "Keep diffs small to reduce merge conflicts"
   ],
   "known_good_state": {
-    "date": "2025-12-12",
+    "date": "2026-12-03",
     "observed_behavior": [
       "No Chrome UI windows",
       "No Dock icon",
       "Fast startup",
-      "FlareSolverr responds correctly to requests"
-    ]
+      "FlareSolverr responds correctly to requests",
+      "Native arm64 ChromeDriver with a valid ad-hoc signature"
+    ],
+    "version": "3.5.2",
+    "python": "3.14.8"
   }
 }

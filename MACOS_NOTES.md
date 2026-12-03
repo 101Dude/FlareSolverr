@@ -9,11 +9,11 @@ This branch preserves the macOS-specific changes used on John’s Mac Studio to 
 - Service label: `org.flaresolverr`
 - LaunchAgent: `~/Library/LaunchAgents/org.flaresolverr.plist`
 - Listener: `127.0.0.1:8191`
-- FlareSolverr version last tested: `3.4.6`
-- Python version last observed: `3.12.6`
+- FlareSolverr version last tested: `3.5.2`
+- Python version last observed: `3.14.8`
 - Browser: Google Chrome
 - Browser mode: native Chrome headless mode
-- Last verified working: `2026-07-11`
+- Last verified working: `2026-12-03`
 
 ## Why this branch exists
 
@@ -31,7 +31,7 @@ The obsolete LaunchDaemon was removed after confirming that FlareSolverr could c
 
 ## Local source changes
 
-The macOS-specific changes are in `src/utils.py`.
+The macOS-specific changes are in `src/utils.py` and `src/undetected_chromedriver/patcher.py`.
 
 They are intended to:
 
@@ -42,14 +42,17 @@ They are intended to:
 - prefer standard macOS Chrome application paths;
 - read the Chrome version from the application bundle `Info.plist` when possible;
 - fall back to the browser binary’s `--version` output only when necessary;
+- select the native `mac-arm64` ChromeDriver on Apple Silicon;
+- ad-hoc sign the driver after patching its binary;
 - preserve upstream behavior on Linux and Windows.
 
 Relevant local commits include:
 
-- `568b39a` — native Chromium headless on macOS; avoid Xvfb
-- `1aa8ebb` — avoid launching Chrome solely for version detection; improve headless stability
-- `f3479b3` — macOS maintenance notes
-- `7ad0be9` — reusable LLM context and documentation
+- `100f5dc` — native Chromium headless on macOS; avoid Xvfb
+- `8f6bd40` — avoid launching Chrome solely for version detection; improve headless stability
+- `7e80eb6` — macOS maintenance notes
+- `7e9b3f6` — reusable LLM context and documentation
+- `9b7f7f2` — Apple Silicon ChromeDriver selection and ad-hoc signing
 
 ## LaunchAgent configuration
 
@@ -111,7 +114,7 @@ A successful result confirms that FlareSolverr can launch Chrome and complete a 
 
 Do not reset this branch to upstream or update it in place without preserving the local commits.
 
-First confirm the working tree is clean and fetch upstream:
+Commit any pending macOS or Apple Silicon fixes first. Confirm the working tree is clean and fetch upstream:
 
 ```bash
 cd /Users/john/GitHub/FlareSolverr
@@ -126,10 +129,10 @@ git switch john/macos-headless-fixes
 git switch -c john/macos-headless-update-YYYYMMDD
 ```
 
-Rebase onto current upstream:
+Merge current upstream:
 
 ```bash
-git rebase upstream/master
+git merge upstream/master
 ```
 
 Conflicts are most likely in `src/utils.py`. Preserve the macOS native-headless behavior while incorporating upstream changes.
@@ -138,7 +141,7 @@ If Python requirements changed, update the existing virtual environment from the
 
 Then restart the LaunchAgent and run the functional verification test above.
 
-Only after the service and browser test succeed should the updated branch replace or be merged into `john/macos-headless-fixes`.
+Only after the service and browser test succeed should the updated branch be merged into `john/macos-headless-fixes` and pushed to the fork. A normal push preserves the existing published history.
 
 ## Rollback
 
