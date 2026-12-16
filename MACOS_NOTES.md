@@ -110,6 +110,52 @@ status: ok
 
 A successful result confirms that FlareSolverr can launch Chrome and complete a browser request using the native-headless path.
 
+## Chrome updates while FlareSolverr is running
+
+On December 15, 2026, Chrome had updated to 159 while the running service and
+both cached ChromeDriver binaries still reported 158. Restarting the service
+loaded driver 159 and both Jackett tests passed. This observation predates the guard.
+
+On macOS, each new browser launch in `src/utils.py` reads the app bundle version.
+When the major version changes, the service drops the in-memory driver path and
+user agent before creating browser options. The existing driver manager then
+selects a driver for the new major version. The first verified session refreshes
+the user-agent cache. Same-major patch updates keep the cached driver.
+
+A process-local lock serializes browser startup, including downloads. Requests
+using an already open browser continue independently. Existing sessions retain
+their original browser until closed. The status endpoint can still show the old
+version until the next browser launch. No additional scheduler or package is needed.
+
+### Checking an update
+
+Inspect the existing log for version changes, verified sessions and failures.
+
+```zsh
+grep -E 'Chrome major changed|Verified Chrome [0-9]+ and ChromeDriver|Chrome startup verification failed' ~/Library/Logs/FlareSolverr/FlareSolverr.log | tail -20
+```
+
+The check compares the major versions reported by Selenium for the browser and
+driver with the installed major when available. If the bundle cannot be read,
+the service checks the session versions against each other and reads the bundle
+again on the next launch. Missing session versions or a mismatch cause the new
+session to close. A failed launch clears the in-memory driver path for a retry
+on the next request. Repeated failures warrant checking driver availability
+and startup errors. The guard does not restart the LaunchAgent or clear cookies.
+
+### Offline regression tests
+
+Run from the repository root using the existing Python 3.14 virtual environment.
+The tests use simulated browser sessions and a temporary cache.
+
+```zsh
+.venv/bin/python -m unittest discover -s src -p 'test_macos_versions.py' -v
+```
+
+Before merging, also perform the live service check above and verify the log
+shows matching versions. If needed, restore the previous branch and restart
+the service using the rollback procedure below.
+
 ## Safe update procedure
 
 Do not reset this branch to upstream or update it in place without preserving the local commits.

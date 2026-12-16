@@ -8,6 +8,7 @@ import shutil
 import sys
 import subprocess
 import tempfile
+import threading
 import urllib.parse
 
 from selenium.webdriver.chrome.webdriver import WebDriver
@@ -20,6 +21,7 @@ CHROME_MAJOR_VERSION = None
 USER_AGENT = None
 XVFB_DISPLAY = None
 PATCHED_DRIVER_PATH = None
+_BROWSER_LOCK = threading.RLock()
 
 
 # Persisted UA cache to avoid launching Chrome just to compute navigator.userAgent.
@@ -178,7 +180,62 @@ def create_proxy_extension(proxy: dict) -> str:
     return proxy_extension_dir
 
 
+def _check_macos_browser():
+    """Refresh process-local state before creating options. Caller holds _BROWSER_LOCK."""
+    global CHROME_MAJOR_VERSION, PATCHED_DRIVER_PATH, USER_AGENT
+    version = _get_macos_chrome_app_version()
+    if not re.fullmatch(r'[0-9]+(?:[.][0-9]+)*', version):
+        return None  # Bundle may be changing. Retry the check on the next launch.
+    major = version.split('.')[0]
+    if CHROME_MAJOR_VERSION != major:
+        if CHROME_MAJOR_VERSION:
+            logging.info("Chrome major changed from %s to %s. Refreshing ChromeDriver.",
+                         CHROME_MAJOR_VERSION, major)
+        CHROME_MAJOR_VERSION = major
+        PATCHED_DRIVER_PATH = None
+        USER_AGENT = None
+    return major
+
+
+def _validate_macos_driver(driver, expected):
+    caps = driver.capabilities
+    browser = caps.get("browserVersion", "").split(".")[0]
+    driver_major = caps.get("chrome", {}).get("chromedriverVersion", "").split(".")[0]
+    if not browser.isdecimal() or not driver_major.isdecimal():
+        raise RuntimeError("Missing Chrome or ChromeDriver version in session capabilities")
+    if browser != driver_major or (expected and expected != browser):
+        raise RuntimeError(f"Chrome version mismatch (installed {expected}, "
+                           f"running {browser}, driver {driver_major})")
+    logging.info("Verified Chrome %s and ChromeDriver %s", browser, driver_major)
+
+
 def get_webdriver(proxy: dict = None) -> WebDriver:
+    global PATCHED_DRIVER_PATH, USER_AGENT
+    if sys.platform != "darwin":
+        return _launch_webdriver(proxy)
+    # Serialise launch only. Existing sessions continue to run independently.
+    with _BROWSER_LOCK:
+        expected = _check_macos_browser()
+        driver = None
+        try:
+            driver = _launch_webdriver(proxy)
+            _validate_macos_driver(driver, expected)
+            if USER_AGENT is None:
+                _cache_user_agent(driver, expected or CHROME_MAJOR_VERSION)
+            return driver
+        except Exception:
+            PATCHED_DRIVER_PATH = None
+            USER_AGENT = None
+            if driver is not None:
+                try:
+                    driver.quit()
+                except Exception:
+                    logging.warning("Could not close failed Chrome session")
+            logging.error("Chrome startup verification failed. Will retry on next launch.")
+            raise
+
+
+def _launch_webdriver(proxy: dict = None) -> WebDriver:
     global PATCHED_DRIVER_PATH, USER_AGENT
     logging.debug('Launching web browser...')
 
@@ -451,6 +508,31 @@ def extract_version_nt_folder() -> str:
 
 
 def get_user_agent(driver=None) -> str:
+    if sys.platform != "darwin":
+        return _get_user_agent(driver)
+    with _BROWSER_LOCK:
+        if driver is not None:
+            # A session opened before an upgrade must not populate the new cache.
+            major = driver.capabilities.get("browserVersion", "").split(".")[0]
+            if major and major != CHROME_MAJOR_VERSION:
+                return _read_user_agent(driver)
+        return _get_user_agent(driver)
+
+
+def _read_user_agent(driver):
+    # Fix for Chrome 117 | https://github.com/FlareSolverr/FlareSolverr/issues/910
+    return re.sub('HEADLESS', '', driver.execute_script("return navigator.userAgent"),
+                  flags=re.IGNORECASE)
+
+
+def _cache_user_agent(driver, major):
+    global USER_AGENT
+    USER_AGENT = _read_user_agent(driver)
+    _save_user_agent_cache(USER_AGENT, major)
+    return USER_AGENT
+
+
+def _get_user_agent(driver=None) -> str:
     global USER_AGENT
     if USER_AGENT is not None:
         return USER_AGENT
@@ -473,11 +555,9 @@ def get_user_agent(driver=None) -> str:
         if driver is None:
             created_here = True
             driver = get_webdriver()
-        USER_AGENT = driver.execute_script("return navigator.userAgent")
-        # Fix for Chrome 117 | https://github.com/FlareSolverr/FlareSolverr/issues/910
-        USER_AGENT = re.sub('HEADLESS', '', USER_AGENT, flags=re.IGNORECASE)
-        _save_user_agent_cache(USER_AGENT, chrome_major)
-        return USER_AGENT
+            if sys.platform == "darwin":
+                return USER_AGENT  # Populated by get_webdriver under the same lock.
+        return _cache_user_agent(driver, chrome_major)
     except Exception as e:
         raise Exception("Error getting browser User-Agent. " + str(e))
     finally:
